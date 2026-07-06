@@ -40,7 +40,10 @@ frontend/      React + Vite dashboard
 infra/
   terraform/   AWS IaC
   docker-compose.yml
-db/migrations/ Alembic migrations (includes the inherited v1 schema + its upgrade path)
+db/
+  models.py, session.py   shared SQLAlchemy models/engine (used by ingestion + Alembic)
+  migrations/              Alembic migrations, incl. the inherited v1 schema + its upgrade path
+  legacy/v1_writer.py       simulates the inherited v1 collector, for brownfield-safety testing
 .github/workflows/  CI/CD
 docs/
   adr/              lightweight architecture decision log
@@ -60,8 +63,41 @@ Brings up TimescaleDB, Redis, the ingestion/API/analytics services, and the fron
 - TimescaleDB: localhost:5432 (user/db `sentinel` / `sentinel_grid`)
 - Redis: localhost:6379
 
-Details on running the simulator will land once it's built out in Sprint 1.
+### Running migrations
+
+```bash
+docker compose -f infra/docker-compose.yml exec ingestion alembic -c db/alembic.ini upgrade head
+```
+
+Applies the full migration history, including converting the inherited v1 `readings` table into a TimescaleDB hypertable (see `docs/adr/0001` and `docs/adr/0003`).
+
+### Legacy writer (brownfield proof)
+
+```bash
+docker compose -f infra/docker-compose.yml exec ingestion python -m db.legacy.v1_writer
+```
+
+Simulates the inherited v1 collector's raw INSERTs, to demonstrate the migration didn't break it.
+
+### Telemetry simulator
+
+From the host, against a Python virtualenv with `simulator/requirements.txt` installed:
+
+```bash
+python simulator/simulate.py --sensors 10 --interval 2 --dropout-probability 0.1 --burst-probability 0.05
+```
+
+Emits synthetic multi-sensor readings to the ingestion service's `POST /ingest`, with configurable rate, burstiness, and simulated dropout/retry. Run `--help` for all options.
+
+### Tests
+
+```bash
+pip install -r services/ingestion/requirements-dev.txt
+pytest
+```
+
+Validation tests run standalone; the integration tests (idempotent upsert, out-of-order cache handling) need TimescaleDB + Redis running and migrated (`docker compose -f infra/docker-compose.yml up -d timescaledb redis` + the migration command above).
 
 ## Status
 
-Sprint 0 complete (repo scaffold, local stack skeleton, CI skeleton). Sprint 1 (brownfield ingestion foundation) is next. See [`docs/sprint-goals.md`](docs/sprint-goals.md).
+Sprint 1 complete (brownfield ingestion foundation: migrated hypertable, resilient ingestion service, Redis fleet cache, telemetry simulator, pytest coverage). Sprint 2 (API + analytics core) is next. See [`docs/sprint-goals.md`](docs/sprint-goals.md).

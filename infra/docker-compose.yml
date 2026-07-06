@@ -27,11 +27,12 @@ services:
 
   ingestion:
     build:
-      context: ../services/ingestion
+      context: ..
+      dockerfile: services/ingestion/Dockerfile
     ports:
       - "8001:8000"
     environment:
-      DATABASE_URL: postgresql://sentinel:sentinel@timescaledb:5432/sentinel_grid
+      DATABASE_URL: postgresql+psycopg://sentinel:sentinel@timescaledb:5432/sentinel_grid
       REDIS_URL: redis://redis:6379/0
     depends_on:
       timescaledb:
@@ -45,7 +46,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql://sentinel:sentinel@timescaledb:5432/sentinel_grid
+      DATABASE_URL: postgresql+psycopg://sentinel:sentinel@timescaledb:5432/sentinel_grid
       REDIS_URL: redis://redis:6379/0
     depends_on:
       timescaledb:
@@ -57,7 +58,7 @@ services:
     build:
       context: ../services/analytics
     environment:
-      DATABASE_URL: postgresql://sentinel:sentinel@timescaledb:5432/sentinel_grid
+      DATABASE_URL: postgresql+psycopg://sentinel:sentinel@timescaledb:5432/sentinel_grid
       REDIS_URL: redis://redis:6379/0
     depends_on:
       timescaledb:
