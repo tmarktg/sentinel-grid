@@ -13,7 +13,9 @@ resource "aws_instance" "app" {
   # by default -- size the root volume up from the AMI's minimal default so
   # TimescaleDB's data has real room to grow rather than filling the disk.
   root_block_device {
-    volume_size = 20
+    # The AL2023 AMI's snapshot requires at least 30GB; 30GB is also
+    # exactly the free-tier EBS allowance, so this stays free-tier eligible.
+    volume_size = 30
     volume_type = "gp3"
   }
 

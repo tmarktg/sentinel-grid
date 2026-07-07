@@ -2,10 +2,26 @@ data "aws_vpc" "default" {
   default = true
 }
 
+# Not every AZ in a region supports every instance type/account combination
+# (e.g. t3.micro isn't offered in every AZ for every account) -- filter
+# subnets down to AZs that actually support var.instance_type instead of
+# hardcoding a specific AZ list that could break in another account/region.
+data "aws_ec2_instance_type_offerings" "available" {
+  filter {
+    name   = "instance-type"
+    values = [var.instance_type]
+  }
+  location_type = "availability-zone"
+}
+
 data "aws_subnets" "default" {
   filter {
     name   = "vpc-id"
     values = [data.aws_vpc.default.id]
+  }
+  filter {
+    name   = "availability-zone"
+    values = data.aws_ec2_instance_type_offerings.available.locations
   }
 }
 

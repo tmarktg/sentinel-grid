@@ -20,12 +20,18 @@ DB_PASSWORD=$(aws ssm get-parameter \
   --query 'Parameter.Value' \
   --output text)
 
-PUBLIC_IP=$(curl -s http://169.254.169.254/latest/meta-data/public-ipv4)
-
+# The Elastic IP attaches *after* this instance boots (aws_eip.app depends
+# on aws_instance.app, so the reverse -- baking the EIP into user_data --
+# would be a circular dependency Terraform can't resolve). At boot time the
+# instance metadata's public IP is either absent or a throwaway ephemeral
+# address, so CORS_ORIGINS can't be pinned to "the instance's real public
+# IP" without a chicken-and-egg problem. This API has no cookie/session
+# auth, so allowing all origins carries little risk for a single-host
+# public demo -- narrow this if the API ever gains authenticated state.
 cat > /opt/sentinel-grid/.env <<EOF
 ECR_REGISTRY=${ecr_registry}
 DB_PASSWORD=$DB_PASSWORD
-CORS_ORIGINS=http://$PUBLIC_IP
+CORS_ORIGINS=*
 EOF
 chmod 600 /opt/sentinel-grid/.env
 
