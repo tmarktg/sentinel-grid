@@ -1,5 +1,5 @@
 locals {
-  ecr_services = ["ingestion", "api", "analytics", "frontend"]
+  ecr_services = ["ingestion", "api", "analytics", "frontend", "notifier"]
 }
 
 resource "aws_ecr_repository" "service" {

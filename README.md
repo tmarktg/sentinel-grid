@@ -16,12 +16,12 @@ Built solo over 8 weeks / 4 two-week sprints as a portfolio project mapped to a 
 [telemetry simulator] --HTTP--> [ingestion service] --> [TimescaleDB] <-- [analytics engine]
                                         |                                       |
                                         v                                       v
-                                 [Redis: fleet state]                  [alerts + dedup]
-                                        |                                       |
-                                        +--------------> [FastAPI REST API] <---+
-                                                                |
-                                                                v
-                                                       [React dashboard]
+                                 [Redis: fleet state]  <------------->  [alerts + dedup]
+                                        |                                       |         \
+                                        +--------------> [FastAPI REST API] <---+          \
+                                                                |                       [notifier: C#/.NET]
+                                                                v                            |
+                                                       [React dashboard]              webhook / log
 ```
 
 - **Ingestion** accepts telemetry over HTTP, validates it, and writes it idempotently (keyed on `sensor_id` + `timestamp`) so bursty, duplicate, or out-of-order deliveries never corrupt state or drop acknowledged data.
@@ -29,7 +29,8 @@ Built solo over 8 weeks / 4 two-week sprints as a portfolio project mapped to a 
 - **Analytics** computes rolling-window statistics (mean/variance/z-score) per sensor, flags threshold/anomaly breaches, and rolls up a fleet-health score. Breaches raise deduplicated alerts.
 - **API** (FastAPI, OpenAPI-documented) exposes fleet state, per-sensor history, and alert status — the only interface the dashboard is allowed to use.
 - **Dashboard** (React) gives operators a fleet grid (status color + text label, never color alone), per-sensor drill-down history charts, and an active-alerts panel with one-click acknowledge, polling the API every 5s.
-- **Observability**: structured JSON logs (`common/logging.py`) across all three backend services, plus Prometheus-format `/metrics` on ingestion (request outcomes, ingest-lag histogram) and API (request counts by route template).
+- **Notifier** (C#/.NET, ASP.NET Core + a hosted `BackgroundService`) polls the same documented API for open alerts, dedups via the same Redis instance, and dispatches new alerts to a webhook (or logs them). A second-language downstream consumer integrating with **zero changes to the Python core** -- see [`docs/adr/0007`](docs/adr/0007-dotnet-notifier-service.md).
+- **Observability**: structured JSON logs (`common/logging.py`) across all three backend services (the notifier logs structured JSON too, via ASP.NET Core's own conventions — see ADR 0007), plus Prometheus-format `/metrics` on ingestion (request outcomes, ingest-lag histogram) and API (request counts by route template).
 
 See [`docs/adr/`](docs/adr/) for the reasoning behind key technical decisions, and [`docs/sprint-goals.md`](docs/sprint-goals.md) for the sprint-by-sprint plan.
 
@@ -40,6 +41,7 @@ services/
   ingestion/   FastAPI app: /ingest endpoint(s), validation, TimescaleDB writes
   api/         FastAPI app: fleet state, per-sensor history, alerts
   analytics/   rolling-window stats, anomaly detection, alerting engine
+  notifier/    C#/.NET: polls alerts via the API, dedups via Redis, dispatches webhook/log (ADR 0007)
 simulator/     synthetic multi-sensor telemetry generator
 frontend/      React + Vite dashboard (Dockerfile: dev server; Dockerfile.prod: nginx-served production build)
 infra/
@@ -65,9 +67,10 @@ docs/
 docker compose -f infra/docker-compose.yml up --build
 ```
 
-That's the whole setup -- a one-shot `migrate` job applies the full Alembic migration history (including converting the inherited v1 `readings` table into a TimescaleDB hypertable, see `docs/adr/0001` and `docs/adr/0003`) and the ingestion/API/analytics services wait on its success before starting, so there's no separate manual migration step. This brings up TimescaleDB, Redis, the ingestion/API/analytics services, and the frontend dev server locally:
+That's the whole setup -- a one-shot `migrate` job applies the full Alembic migration history (including converting the inherited v1 `readings` table into a TimescaleDB hypertable, see `docs/adr/0001` and `docs/adr/0003`) and the ingestion/API/analytics services wait on its success before starting, so there's no separate manual migration step. This brings up TimescaleDB, Redis, the ingestion/API/analytics/notifier services, and the frontend dev server locally:
 - API: http://localhost:8000 (health check: `/health`, metrics: `/metrics`)
 - Ingestion: http://localhost:8001 (health check: `/health`, metrics: `/metrics`)
+- Notifier: http://localhost:8002 (health check: `/health`; logs alerts by default, set `WEBHOOK_URL` to actually dispatch them -- see ADR 0007)
 - Dashboard: http://localhost:5174
 - TimescaleDB: localhost:5433 (user/db `sentinel` / `sentinel_grid` -- published on 5433, not the default 5432, only to dodge a local port conflict; internal container-to-container traffic still uses 5432)
 - Redis: localhost:6379
@@ -122,6 +125,13 @@ pip install -r services/ingestion/requirements-dev.txt \
 
 Validation and pure-stats tests run standalone; the integration tests (idempotent upsert, out-of-order cache handling, alert dedup, ack lifecycle) need TimescaleDB + Redis running and migrated (`docker compose -f infra/docker-compose.yml up -d timescaledb redis` + the migration command above). This is also exactly what CI runs (`.github/workflows/ci.yml`).
 
+The notifier's tests (no local .NET SDK needed -- runs via the SDK container, same approach used for anything not installed natively):
+
+```bash
+docker run --rm -v $(pwd)/services/notifier:/src -w /src mcr.microsoft.com/dotnet/sdk:8.0 \
+  dotnet test Notifier.Tests/Notifier.Tests.csproj
+```
+
 ## Deployment (AWS)
 
 Terraform in [`infra/terraform/`](infra/terraform/) provisions a single EC2 instance running the same containers via Docker Compose (pulling pre-built images from ECR instead of building locally -- see [`infra/docker-compose.prod.yml`](infra/docker-compose.prod.yml)). See [`docs/adr/0006`](docs/adr/0006-aws-deploy-architecture.md) for why this instead of ECS Fargate+EFS (a known anti-pattern for database workloads) or a managed database (vanilla RDS Postgres doesn't support the `timescaledb` extension).
@@ -135,7 +145,7 @@ terraform apply -var="db_password=<a-real-password>"   # provisions real, billab
 
 Outputs include the dashboard/API URLs, the EC2 instance ID (for `aws ssm start-session --target <id>` shell access -- there's no SSH; see ADR 0006), and the GitHub Actions role ARN to set as the repo's `AWS_ROLE_ARN` secret.
 
-CI/CD (`.github/workflows/ci.yml`) on merge to `main`: lint → test → Trivy dependency scan (required check) → build & push all 4 images to ECR → deploy via SSM Run Command. Authenticates to AWS via GitHub's OIDC federation (short-lived, repo-scoped tokens) rather than long-lived access keys.
+CI/CD (`.github/workflows/ci.yml`) on merge to `main`: lint → test (Python x3 + the .NET notifier) → Trivy dependency scan (required check, covers pip/npm/NuGet) → build & push all 5 images to ECR → deploy via SSM Run Command. Authenticates to AWS via GitHub's OIDC federation (short-lived, repo-scoped tokens) rather than long-lived access keys.
 
 **Verified live** against the real target AWS account -- 23 resources, matching ADR 0006 exactly, then torn down with `terraform destroy` (also 23 resources, clean) to avoid ongoing cost once the screenshot above was captured. `terraform apply` reproduces the same deployment on demand. A few things only surfaced once this was actually deployed, not from reading the code -- each is now fixed in the IaC itself:
 - Images must be built `--platform linux/amd64` explicitly -- built natively on an Apple Silicon dev machine, they're arm64 by default and fail to pull on the instance with a cryptic "no matching manifest" error.
@@ -155,8 +165,8 @@ All 4 sprints complete: brownfield ingestion, documented API + analytics/alertin
 This project was built to mirror the day-to-day of a junior engineer joining an existing Booz Allen client team: inheriting a live system, extending it without breaking what's already running, and shipping a complete vertical slice rather than a single-layer demo.
 
 - **Joining an existing architecture, not greenfield fantasy.** Sprint 1 didn't start from a blank schema -- it inherited a deliberately minimal "v1 collector" and its raw table, then migrated it forward (`db/migrations/versions/0001`, `0002`) while proving the original writer still works unmodified. That's the brownfield reality of most client engineering work.
-- **Open-source frameworks, taken to production-shaped completion.** FastAPI, SQLAlchemy/Alembic, TimescaleDB, Redis, React, Recharts, Terraform, GitHub Actions -- all mainstream, all wired into a real end-to-end loop (ingest → store → analyze → alert → serve → visualize), not a single-layer proof of concept.
+- **Open-source frameworks, taken to production-shaped completion.** FastAPI, SQLAlchemy/Alembic, TimescaleDB, Redis, React, Recharts, ASP.NET Core, Terraform, GitHub Actions -- all mainstream, all wired into a real end-to-end loop (ingest → store → analyze → alert → serve → visualize → notify), not a single-layer proof of concept.
 - **Agile, incremental delivery.** Four two-week sprints, each with a written goal doc before it started ([`docs/sprint-goals.md`](docs/sprint-goals.md)) and a demoable increment at the end -- verified against a real running stack every time, not just described.
-- **Security hygiene reflecting a cleared-environment posture.** No secrets in code (SSM Parameter Store, gitignored `.tfvars`/`.env`), least-privilege IAM scoped per-resource rather than a shared broad role, no SSH surface (SSM Session Manager instead), OIDC federation instead of long-lived CI credentials, dependency scanning as a required CI check.
-- **Extensibility folded in, not bolted on.** Sensor type is data (a string + config lookup), not a hardcoded branch -- new sensor types or API consumers are meant to slot in without reworking the ingestion/analytics core.
+- **Security hygiene reflecting a cleared-environment posture.** No secrets in code (SSM Parameter Store, gitignored `.tfvars`/`.env`), least-privilege IAM scoped per-resource rather than a shared broad role, no SSH surface (SSM Session Manager instead), OIDC federation instead of long-lived CI credentials, dependency scanning as a required CI check (covering pip, npm, *and* NuGet).
+- **Extensibility folded in, not bolted on.** Sensor type is data (a string + config lookup), not a hardcoded branch -- new sensor types or API consumers are meant to slot in without reworking the ingestion/analytics core. Proven concretely, not just claimed: `services/notifier` is a second consumer, in a second language (C#/.NET), integrating purely through the documented API + shared Redis with zero changes to the Python services (ADR 0007) -- exactly the stretch-goal polyglot coverage the role posting calls out.
 - **Resilience treated as a real requirement, not a slide.** The out-of-order/duplicate-tolerant ingestion path and the idempotent upsert weren't just designed -- they were verified by actually killing the ingestion container mid-stream and proving zero data loss (see Resilience, above).

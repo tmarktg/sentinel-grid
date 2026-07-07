@@ -75,6 +75,19 @@ jobs:
       - run: (cd services/api && pytest)
       - run: (cd services/analytics && pytest)
 
+  test-notifier:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/notifier
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0"
+      - run: dotnet format Notifier.sln --verify-no-changes
+      - run: dotnet test Notifier.Tests/Notifier.Tests.csproj
+
   dependency-scan:
     runs-on: ubuntu-latest
     steps:
@@ -90,7 +103,7 @@ jobs:
 
   build-and-push:
     runs-on: ubuntu-latest
-    needs: [lint-python, lint-frontend, test, dependency-scan]
+    needs: [lint-python, lint-frontend, test, test-notifier, dependency-scan]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     permissions:
       id-token: write
@@ -114,6 +127,7 @@ jobs:
           docker build -f services/api/Dockerfile -t "$REGISTRY/sentinel-grid/api:$TAG" -t "$REGISTRY/sentinel-grid/api:latest" .
           docker build -f services/analytics/Dockerfile -t "$REGISTRY/sentinel-grid/analytics:$TAG" -t "$REGISTRY/sentinel-grid/analytics:latest" .
           docker build -f frontend/Dockerfile.prod -t "$REGISTRY/sentinel-grid/frontend:$TAG" -t "$REGISTRY/sentinel-grid/frontend:latest" frontend
+          docker build -f services/notifier/Dockerfile -t "$REGISTRY/sentinel-grid/notifier:$TAG" -t "$REGISTRY/sentinel-grid/notifier:latest" services/notifier
           docker push "$REGISTRY/sentinel-grid/ingestion:$TAG"
           docker push "$REGISTRY/sentinel-grid/ingestion:latest"
           docker push "$REGISTRY/sentinel-grid/api:$TAG"
@@ -122,6 +136,8 @@ jobs:
           docker push "$REGISTRY/sentinel-grid/analytics:latest"
           docker push "$REGISTRY/sentinel-grid/frontend:$TAG"
           docker push "$REGISTRY/sentinel-grid/frontend:latest"
+          docker push "$REGISTRY/sentinel-grid/notifier:$TAG"
+          docker push "$REGISTRY/sentinel-grid/notifier:latest"
 
   deploy:
     runs-on: ubuntu-latest

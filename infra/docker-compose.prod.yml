@@ -91,5 +91,19 @@ services:
       - api
     restart: unless-stopped
 
+  notifier:
+    image: ${ECR_REGISTRY}/sentinel-grid/notifier:latest
+    ports:
+      - "8002:8080"
+    environment:
+      API_BASE_URL: http://api:8000
+      REDIS_URL: redis://redis:6379/0
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      POLL_INTERVAL_SECONDS: "15"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   timescale_data:

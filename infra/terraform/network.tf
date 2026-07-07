@@ -39,7 +39,7 @@ data "aws_ami" "al2023" {
 # so there's no SSH surface to open in the first place.
 resource "aws_security_group" "app" {
   name        = "${var.project}-app"
-  description = "Sentinel-Grid app instance: inbound frontend/API/ingestion only"
+  description = "Sentinel-Grid app instance: inbound frontend/API/ingestion/notifier only"
   vpc_id      = data.aws_vpc.default.id
 
   ingress {
@@ -62,6 +62,14 @@ resource "aws_security_group" "app" {
     description = "ingestion"
     from_port   = 8001
     to_port     = 8001
+    protocol    = "tcp"
+    cidr_blocks = [var.allowed_http_cidr]
+  }
+
+  ingress {
+    description = "notifier"
+    from_port   = 8002
+    to_port     = 8002
     protocol    = "tcp"
     cidr_blocks = [var.allowed_http_cidr]
   }

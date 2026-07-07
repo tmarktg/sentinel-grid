@@ -98,5 +98,23 @@ services:
     depends_on:
       - api
 
+  # C#/.NET stretch-goal service: polls GET /api/v1/alerts through the
+  # documented API, dedups via Redis, and dispatches a webhook (or logs)
+  # per new alert -- a new-language consumer integrating with zero changes
+  # to the Python core. See docs/adr/0007.
+  notifier:
+    build:
+      context: ../services/notifier
+    ports:
+      - "8002:8080"
+    environment:
+      API_BASE_URL: http://api:8000
+      REDIS_URL: redis://redis:6379/0
+      WEBHOOK_URL: ""
+      POLL_INTERVAL_SECONDS: "15"
+    depends_on:
+      redis:
+        condition: service_healthy
+
 volumes:
   timescale_data:
