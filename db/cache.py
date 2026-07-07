@@ -5,6 +5,9 @@ import redis
 REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 redis_client = redis.from_url(REDIS_URL, decode_responses=True)
 
+_KEY_PREFIX = "fleet:sensor:"
+_KEY_SUFFIX = ":latest"
+
 # Only overwrite the cached "latest reading" for a sensor if the incoming
 # reading is at least as new as what's cached (>=, not >, so an idempotent
 # retry that corrects the value for the same reading_time still refreshes
@@ -31,7 +34,7 @@ _SET_IF_NEWER = redis_client.register_script(
 
 
 def _key(sensor_id: str) -> str:
-    return f"fleet:sensor:{sensor_id}:latest"
+    return f"{_KEY_PREFIX}{sensor_id}{_KEY_SUFFIX}"
 
 
 def update_latest(
@@ -51,3 +54,20 @@ def update_latest(
 def get_latest(sensor_id: str) -> dict[str, str] | None:
     data = redis_client.hgetall(_key(sensor_id))
     return data or None
+
+
+def list_latest() -> dict[str, dict[str, str]]:
+    """Latest cached reading for every sensor that has ever reported."""
+    result: dict[str, dict[str, str]] = {}
+    for key in redis_client.scan_iter(match=f"{_KEY_PREFIX}*{_KEY_SUFFIX}"):
+        sensor_id = key[len(_KEY_PREFIX) : -len(_KEY_SUFFIX)]
+        data = redis_client.hgetall(key)
+        if data:
+            result[sensor_id] = data
+    return result
+
+
+def get_fleet_health() -> float | None:
+    """Fleet-health score published by the analytics engine, if it's run yet."""
+    value = redis_client.get("fleet:health")
+    return float(value) if value is not None else None

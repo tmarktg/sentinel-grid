@@ -9,11 +9,11 @@ a mocked DB/cache would not meaningfully cover.
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from app.cache import get_latest
 from app.main import app
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from db.cache import get_latest
 from db.session import engine
 
 client = TestClient(app)

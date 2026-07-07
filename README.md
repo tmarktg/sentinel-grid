@@ -41,9 +41,9 @@ infra/
   terraform/   AWS IaC
   docker-compose.yml
 db/
-  models.py, session.py   shared SQLAlchemy models/engine (used by ingestion + Alembic)
-  migrations/              Alembic migrations, incl. the inherited v1 schema + its upgrade path
-  legacy/v1_writer.py       simulates the inherited v1 collector, for brownfield-safety testing
+  models.py, session.py, cache.py   shared SQLAlchemy models/engine + Redis fleet cache (used by all three services)
+  migrations/                        Alembic migrations, incl. the inherited v1 schema + its upgrade path
+  legacy/v1_writer.py                 simulates the inherited v1 collector, for brownfield-safety testing
 .github/workflows/  CI/CD
 docs/
   adr/              lightweight architecture decision log
@@ -89,15 +89,30 @@ python simulator/simulate.py --sensors 10 --interval 2 --dropout-probability 0.1
 
 Emits synthetic multi-sensor readings to the ingestion service's `POST /ingest`, with configurable rate, burstiness, and simulated dropout/retry. Run `--help` for all options.
 
+### API docs
+
+Swagger/OpenAPI UI: http://localhost:8000/docs. Routes are versioned under `/api/v1`:
+- `GET /api/v1/fleet` — current state of every sensor (from the Redis cache) plus a fleet-health score
+- `GET /api/v1/sensors/{sensor_id}/history?minutes=60&limit=500` — raw readings from TimescaleDB
+- `GET /api/v1/alerts?status=open|acknowledged|all` — alerts (defaults to open)
+- `PATCH /api/v1/alerts/{alert_id}/ack` — acknowledge an alert
+
 ### Tests
 
+Each service's top-level package is named `app`, so tests run **per service**, not from the repo root (running them together would collide in Python's module cache — see the comment in each `pytest.ini`):
+
 ```bash
-pip install -r services/ingestion/requirements-dev.txt
-pytest
+pip install -r services/ingestion/requirements-dev.txt \
+            -r services/api/requirements-dev.txt \
+            -r services/analytics/requirements-dev.txt
+
+(cd services/ingestion && pytest)
+(cd services/api && pytest)
+(cd services/analytics && pytest)
 ```
 
-Validation tests run standalone; the integration tests (idempotent upsert, out-of-order cache handling) need TimescaleDB + Redis running and migrated (`docker compose -f infra/docker-compose.yml up -d timescaledb redis` + the migration command above).
+Validation and pure-stats tests run standalone; the integration tests (idempotent upsert, out-of-order cache handling, alert dedup, ack lifecycle) need TimescaleDB + Redis running and migrated (`docker compose -f infra/docker-compose.yml up -d timescaledb redis` + the migration command above). This is also exactly what CI runs (`.github/workflows/ci.yml`).
 
 ## Status
 
-Sprint 1 complete (brownfield ingestion foundation: migrated hypertable, resilient ingestion service, Redis fleet cache, telemetry simulator, pytest coverage). Sprint 2 (API + analytics core) is next. See [`docs/sprint-goals.md`](docs/sprint-goals.md).
+Sprint 2 complete (documented `/api/v1` REST API, analytics engine with rolling-window threshold + z-score anomaly detection, deduplicated alerting, fleet-health scoring, CI test gate). Sprint 3 (React dashboard) is next. See [`docs/sprint-goals.md`](docs/sprint-goals.md).

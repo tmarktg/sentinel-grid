@@ -1,11 +1,11 @@
 from datetime import UTC
 
-from app.cache import update_latest
 from app.schemas import ReadingIn
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from db.cache import update_latest
 from db.session import SessionLocal
 
 app = FastAPI(title="Sentinel-Grid Ingestion Service")

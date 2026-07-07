@@ -4,6 +4,29 @@ from sqlalchemy.orm import declarative_base
 Base = declarative_base()
 
 
+class Alert(Base):
+    """A threshold or anomaly breach raised by the analytics engine.
+
+    Deduplicated via a partial unique index on (sensor_id, alert_type)
+    WHERE status = 'open' (migration 0003) -- only one open alert per
+    sensor/condition at a time; acknowledging is terminal, so a fresh
+    breach after an ack opens a new alert rather than reopening the old one.
+    """
+
+    __tablename__ = "alerts"
+
+    id = Column(Integer, autoincrement=True, primary_key=True)
+    sensor_id = Column(String, nullable=False)
+    alert_type = Column(String, nullable=False)  # "threshold" | "anomaly"
+    severity = Column(String, nullable=False)  # "warning" | "critical"
+    message = Column(String, nullable=False)
+    metric_value = Column(Float, nullable=False)
+    threshold_value = Column(Float, nullable=True)
+    status = Column(String, nullable=False, server_default="open")  # "open" | "acknowledged"
+    opened_at = Column(DateTime(timezone=True), nullable=False)
+    acknowledged_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class Reading(Base):
     """A single sensor telemetry reading.
 

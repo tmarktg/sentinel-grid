@@ -1,18 +1,27 @@
 """Analytics engine entrypoint.
 
-Sprint 2 will implement rolling-window statistics, anomaly detection, and
-alert generation here. For now this is a placeholder worker loop so the
-service has a real container to run in Docker Compose.
+Polls TimescaleDB on a fixed interval (see app/config.py) for each active
+sensor's recent window, computes rolling stats, raises deduplicated
+threshold/anomaly alerts, and publishes a fleet-health score to Redis. See
+docs/adr/0004 for why this is a scheduled poll rather than streaming
+on ingest.
 """
 
 import time
 
+from app.config import INTERVAL_SECONDS
+from app.engine import run_cycle
 
-def run() -> None:
+
+def main() -> None:
+    print(f"analytics: starting, interval={INTERVAL_SECONDS}s")
     while True:
-        print("analytics: placeholder tick")
-        time.sleep(30)
+        try:
+            run_cycle()
+        except Exception as exc:
+            print(f"analytics: cycle failed: {exc}")
+        time.sleep(INTERVAL_SECONDS)
 
 
 if __name__ == "__main__":
-    run()
+    main()

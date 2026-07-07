@@ -21,13 +21,14 @@ One page per sprint, written before the sprint starts. Stands in for product-own
 - [x] pytest coverage on validation + idempotency edge cases (10 tests, all green)
 - [x] **Demo:** verified end-to-end from a clean-slate stack (`docker compose down -v` then rebuild) -- migrations applied inside the ingestion container, legacy writer still works unmodified against the migrated hypertable, simulator run with injected dropouts/bursts landed all readings via retry, Redis fleet cache populated per sensor
 
-## Sprint 2 (Weeks 3-4) — API + analytics core
+## Sprint 2 (Weeks 3-4) — API + analytics core (complete)
 **Goal:** documented REST API and a real analytics/alerting engine.
-- FastAPI read API: `GET /fleet`, `GET /sensors/{id}/history`, `GET /alerts` (OpenAPI/Swagger, versioned `/api/v1`)
-- Analytics engine: rolling-window mean/variance/z-score, threshold + z-score anomaly detection, fleet-health scoring
-- Alerting: breach-triggered, deduplicated alerts; `GET /alerts` + `PATCH /alerts/{id}/ack`
-- CI: test job gates on pytest, lint job on Ruff/Black
-- **Demo:** live Swagger UI; simulated anomaly produces a deduplicated alert visible via API
+- [x] FastAPI read API: `GET /api/v1/fleet`, `GET /api/v1/sensors/{id}/history`, `GET /api/v1/alerts` (OpenAPI/Swagger at `/docs`, versioned)
+- [x] Analytics engine: rolling-window mean/variance/z-score (`services/analytics/app/stats.py`), threshold + z-score anomaly detection, fleet-health scoring published to Redis -- see ADR 0004 for the scheduled-vs-streaming choice
+- [x] Alerting: breach-triggered, deduplicated alerts (partial unique index, ADR 0003); `GET /api/v1/alerts` + `PATCH /api/v1/alerts/{id}/ack`
+- [x] CI: test job gates on pytest across all three services (real TimescaleDB + Redis via GH Actions `services:`), lint job on Ruff/Black + oxlint
+- [x] Refactor: Redis fleet-cache logic (`db/cache.py`) shared between ingestion (writer) and API (reader) instead of duplicated
+- [x] **Demo:** live Swagger UI at `/docs`; simulator-driven baseline + an injected extreme reading produced a deduplicated `threshold` alert (confirmed: stayed at exactly 1 row across multiple analytics cycles despite the ongoing breach), visible via `GET /api/v1/alerts`, correctly reflected in `GET /api/v1/fleet`'s `is_alerting` flag, and acknowledgeable via `PATCH /api/v1/alerts/{id}/ack`
 
 ## Sprint 3 (Weeks 5-6) — Dashboard
 **Goal:** operator-usable React dashboard, consuming only the documented API.
