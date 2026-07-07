@@ -39,11 +39,13 @@ One page per sprint, written before the sprint starts. Stands in for product-own
 - [x] **Demo:** verified with a real headless-Chromium session (not just curl) -- clean-slate stack, simulator baseline traffic, an injected environmental anomaly appeared in the fleet grid (red status + "Alerting" label) and the alerts panel within one analytics cycle, acknowledging it in the UI cleared it immediately, zero browser console errors, dark mode verified
 - Found and fixed during verification: the API needed CORS middleware for the browser (not curl) to reach it cross-origin from the Vite dev server's port -- exactly the kind of bug that only a real browser check catches
 
-## Sprint 4 (Weeks 7-8) — Infra, CI/CD, hardening, resilience proof
+## Sprint 4 (Weeks 7-8) — Infra, CI/CD, hardening, resilience proof (complete)
 **Goal:** one-command local spin-up, real cloud deploy, security hygiene, resilience demonstration.
-- Full one-command Docker Compose stack
-- Terraform AWS deploy target, least-privilege IAM
-- Full CI/CD pipeline (lint → test → build → deploy on merge) with dependency scanning as a required check
-- Resilience test: kill ingestion mid-stream, replay out-of-order backlog, prove no acknowledged data lost
-- Final ADR pass, retro notes, README polish
-- **Demo:** fresh clone → one command → full local stack; live AWS deployment reachable; CI green on a real PR merge
+- [x] Full one-command Docker Compose stack -- a `migrate` service (one-shot Alembic upgrade) gates ingestion/api/analytics via `service_completed_successfully`, so `docker compose up` alone is enough from a clean slate, no manual migration step
+- [x] Frontend production image (`frontend/Dockerfile.prod`, multi-stage Vite build + nginx) for deployment, since the dev server isn't meant for production
+- [x] Terraform AWS deploy target (`infra/terraform/`): single EC2 instance + Docker Compose + ECR + SSM-managed secrets, resolving the TimescaleDB-on-RDS limitation flagged in ADR 0001/0002 -- see ADR 0006 for why EC2+EBS over ECS Fargate+EFS (a known anti-pattern for DB workloads) or Timescale Cloud
+- [x] Least-privilege IAM throughout: the EC2 instance role can only pull this project's 4 ECR repos, write to its own CloudWatch log group, and read one SSM parameter; GitHub Actions authenticates via OIDC federation (short-lived tokens scoped to this repo) rather than long-lived AWS access keys; no SSH -- instance access is via SSM Session Manager, no open port 22
+- [x] Full CI/CD pipeline: lint → test → **Trivy dependency scan** (required check, verified clean against current deps) → build+push all 4 images to ECR → deploy via SSM Run Command, gated to merges on `main`
+- [x] Resilience test: killed the ingestion container mid-simulator-run (~12s outage), backlog of 42 queued readings flushed completely on restart -- simulator's own "sent" count (147) matched the database row count (147) exactly, confirming zero acknowledged data lost and no duplicates from the retries
+- [x] Final ADR pass (0006), retro notes (`docs/retro.md`), README polish incl. "why this maps to the role"
+- **Demo:** `docker compose -f infra/docker-compose.yml up --build` alone brings up a fully migrated, working stack from a clean slate (verified); `terraform validate` + `terraform plan` clean against the real target AWS account (23 resources, 0 unexpected) -- **`terraform apply` deliberately not run**, pending the project owner's own go-ahead, since it provisions real billable infrastructure; CI workflow syntax validated (`actionlint`, `shellcheck`) but not exercised against live AWS, since no deploy has happened yet

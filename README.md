@@ -37,20 +37,22 @@ services/
   api/         FastAPI app: fleet state, per-sensor history, alerts
   analytics/   rolling-window stats, anomaly detection, alerting engine
 simulator/     synthetic multi-sensor telemetry generator
-frontend/      React + Vite dashboard
+frontend/      React + Vite dashboard (Dockerfile: dev server; Dockerfile.prod: nginx-served production build)
 infra/
-  terraform/   AWS IaC
-  docker-compose.yml
+  terraform/            AWS IaC -- EC2 + Docker Compose + ECR + SSM (see ADR 0006)
+  docker-compose.yml      local dev: builds images locally
+  docker-compose.prod.yml deployment: pulls pre-built images from ECR
 db/
   models.py, session.py, cache.py   shared SQLAlchemy models/engine + Redis fleet cache (used by all three services)
   migrations/                        Alembic migrations, incl. the inherited v1 schema + its upgrade path
   legacy/v1_writer.py                 simulates the inherited v1 collector, for brownfield-safety testing
 common/
   logging.py   shared structured JSON logging, used by all three backend services
-.github/workflows/  CI/CD
+.github/workflows/  CI/CD: lint, test, dependency scan, build+push to ECR, deploy
 docs/
   adr/              lightweight architecture decision log
   sprint-goals.md    per-sprint goals, written before each sprint starts
+  retro.md           end-of-project retro
 ```
 
 ## Local development
@@ -59,22 +61,20 @@ docs/
 docker compose -f infra/docker-compose.yml up --build
 ```
 
-Brings up TimescaleDB, Redis, the ingestion/API/analytics services, and the frontend dev server locally:
+That's the whole setup -- a one-shot `migrate` job applies the full Alembic migration history (including converting the inherited v1 `readings` table into a TimescaleDB hypertable, see `docs/adr/0001` and `docs/adr/0003`) and the ingestion/API/analytics services wait on its success before starting, so there's no separate manual migration step. This brings up TimescaleDB, Redis, the ingestion/API/analytics services, and the frontend dev server locally:
 - API: http://localhost:8000 (health check: `/health`, metrics: `/metrics`)
 - Ingestion: http://localhost:8001 (health check: `/health`, metrics: `/metrics`)
 - Dashboard: http://localhost:5174
-- TimescaleDB: localhost:5432 (user/db `sentinel` / `sentinel_grid`)
+- TimescaleDB: localhost:5433 (user/db `sentinel` / `sentinel_grid` -- published on 5433, not the default 5432, only to dodge a local port conflict; internal container-to-container traffic still uses 5432)
 - Redis: localhost:6379
 
 The dashboard's browser-side fetches go directly to the API service (not through the frontend container), so the API allows CORS from the Vite dev server's origin (`CORS_ORIGINS` env var, defaults to `http://localhost:5174,http://localhost:5173`). Override the API base URL the dashboard targets via `frontend/.env` (`VITE_API_BASE_URL`, see `.env.example`).
 
-### Running migrations
+To re-run migrations manually (e.g. after adding a new one):
 
 ```bash
 docker compose -f infra/docker-compose.yml exec ingestion alembic -c db/alembic.ini upgrade head
 ```
-
-Applies the full migration history, including converting the inherited v1 `readings` table into a TimescaleDB hypertable (see `docs/adr/0001` and `docs/adr/0003`).
 
 ### Legacy writer (brownfield proof)
 
@@ -118,6 +118,38 @@ pip install -r services/ingestion/requirements-dev.txt \
 
 Validation and pure-stats tests run standalone; the integration tests (idempotent upsert, out-of-order cache handling, alert dedup, ack lifecycle) need TimescaleDB + Redis running and migrated (`docker compose -f infra/docker-compose.yml up -d timescaledb redis` + the migration command above). This is also exactly what CI runs (`.github/workflows/ci.yml`).
 
+## Deployment (AWS)
+
+Terraform in [`infra/terraform/`](infra/terraform/) provisions a single EC2 instance running the same containers via Docker Compose (pulling pre-built images from ECR instead of building locally -- see [`infra/docker-compose.prod.yml`](infra/docker-compose.prod.yml)). See [`docs/adr/0006`](docs/adr/0006-aws-deploy-architecture.md) for why this instead of ECS Fargate+EFS (a known anti-pattern for database workloads) or a managed database (vanilla RDS Postgres doesn't support the `timescaledb` extension).
+
+```bash
+cd infra/terraform
+terraform init
+terraform plan -var="db_password=<a-real-password>"
+terraform apply -var="db_password=<a-real-password>"   # provisions real, billable AWS resources
+```
+
+Outputs include the dashboard/API URLs, the EC2 instance ID (for `aws ssm start-session --target <id>` shell access -- there's no SSH; see ADR 0006), and the GitHub Actions role ARN to set as the repo's `AWS_ROLE_ARN` secret.
+
+CI/CD (`.github/workflows/ci.yml`) on merge to `main`: lint → test → Trivy dependency scan (required check) → build & push all 4 images to ECR → deploy via SSM Run Command. Authenticates to AWS via GitHub's OIDC federation (short-lived, repo-scoped tokens) rather than long-lived access keys.
+
+**As of this writing, `terraform apply` has not been run.** The configuration is validated and planned against the real target AWS account (clean plan, 23 resources, matching ADR 0006 exactly) but deliberately not applied, since that provisions real infrastructure -- left for an explicit, separate decision rather than run automatically. See [`docs/retro.md`](docs/retro.md).
+
+## Resilience
+
+Verified by killing the ingestion container mid-simulator-run and restarting it ~12 seconds later: every reading the simulator considered "sent" (147, including a 42-item backlog that queued up during the outage) landed in TimescaleDB exactly once, confirmed by comparing the simulator's own count against `SELECT count(*) FROM readings`. No acknowledged data was lost, and the idempotent upsert ([ADR 0003](docs/adr/0003-dedup-constraint-vs-legacy-writer.md)) meant no duplicates from the retries either. Full log in `docs/sprint-goals.md` Sprint 4.
+
 ## Status
 
-Sprint 3 complete (React dashboard: fleet grid, per-sensor drill-down charts, active-alerts panel with ack; structured logging + `/metrics` across the backend). Sprint 4 (infra, CI/CD hardening, resilience proof) is next. See [`docs/sprint-goals.md`](docs/sprint-goals.md).
+All 4 sprints complete: brownfield ingestion, documented API + analytics/alerting engine, React dashboard, and infra/CI/CD hardening with a verified resilience proof. Local stack is a genuine one-command spin-up; AWS deploy is written, formatted, and plan-verified against the real target account but not yet applied. See [`docs/sprint-goals.md`](docs/sprint-goals.md) for the sprint-by-sprint detail and [`docs/retro.md`](docs/retro.md) for an honest retro on what went well and what's left.
+
+## Why this maps to the role
+
+This project was built to mirror the day-to-day of a junior engineer joining an existing Booz Allen client team: inheriting a live system, extending it without breaking what's already running, and shipping a complete vertical slice rather than a single-layer demo.
+
+- **Joining an existing architecture, not greenfield fantasy.** Sprint 1 didn't start from a blank schema -- it inherited a deliberately minimal "v1 collector" and its raw table, then migrated it forward (`db/migrations/versions/0001`, `0002`) while proving the original writer still works unmodified. That's the brownfield reality of most client engineering work.
+- **Open-source frameworks, taken to production-shaped completion.** FastAPI, SQLAlchemy/Alembic, TimescaleDB, Redis, React, Recharts, Terraform, GitHub Actions -- all mainstream, all wired into a real end-to-end loop (ingest → store → analyze → alert → serve → visualize), not a single-layer proof of concept.
+- **Agile, incremental delivery.** Four two-week sprints, each with a written goal doc before it started ([`docs/sprint-goals.md`](docs/sprint-goals.md)) and a demoable increment at the end -- verified against a real running stack every time, not just described.
+- **Security hygiene reflecting a cleared-environment posture.** No secrets in code (SSM Parameter Store, gitignored `.tfvars`/`.env`), least-privilege IAM scoped per-resource rather than a shared broad role, no SSH surface (SSM Session Manager instead), OIDC federation instead of long-lived CI credentials, dependency scanning as a required CI check.
+- **Extensibility folded in, not bolted on.** Sensor type is data (a string + config lookup), not a hardcoded branch -- new sensor types or API consumers are meant to slot in without reworking the ingestion/analytics core.
+- **Resilience treated as a real requirement, not a slide.** The out-of-order/duplicate-tolerant ingestion path and the idempotent upsert weren't just designed -- they were verified by actually killing the ingestion container mid-stream and proving zero data loss (see Resilience, above).

@@ -1,0 +1,95 @@
+# Production variant of docker-compose.yml: pulls pre-built images from ECR
+# instead of building locally. Run on the EC2 instance (see ADR 0006); the
+# instance's user-data writes the .env file this reads ECR_REGISTRY,
+# DB_PASSWORD, and CORS_ORIGINS from.
+services:
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    environment:
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: sentinel_grid
+    volumes:
+      - timescale_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel -d sentinel_grid"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    image: ${ECR_REGISTRY}/sentinel-grid/ingestion:latest
+    environment:
+      DATABASE_URL: postgresql+psycopg://sentinel:${DB_PASSWORD}@timescaledb:5432/sentinel_grid
+    command: ["alembic", "-c", "db/alembic.ini", "upgrade", "head"]
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+
+  ingestion:
+    image: ${ECR_REGISTRY}/sentinel-grid/ingestion:latest
+    ports:
+      - "8001:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://sentinel:${DB_PASSWORD}@timescaledb:5432/sentinel_grid
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  api:
+    image: ${ECR_REGISTRY}/sentinel-grid/api:latest
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://sentinel:${DB_PASSWORD}@timescaledb:5432/sentinel_grid
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: ${CORS_ORIGINS}
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  analytics:
+    image: ${ECR_REGISTRY}/sentinel-grid/analytics:latest
+    environment:
+      DATABASE_URL: postgresql+psycopg://sentinel:${DB_PASSWORD}@timescaledb:5432/sentinel_grid
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  frontend:
+    image: ${ECR_REGISTRY}/sentinel-grid/frontend:latest
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  timescale_data:

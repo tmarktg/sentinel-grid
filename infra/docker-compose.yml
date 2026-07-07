@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: sentinel
       POSTGRES_DB: sentinel_grid
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - timescale_data:/var/lib/postgresql/data
     healthcheck:
@@ -25,6 +25,22 @@ services:
       timeout: 5s
       retries: 10
 
+  # One-shot job: applies the full Alembic migration history and exits.
+  # ingestion/api/analytics wait on its success so `docker compose up` alone
+  # is enough to get a fully migrated, working stack -- no manual `alembic
+  # upgrade head` step. Reuses the ingestion image since it already has
+  # alembic + the db package installed.
+  migrate:
+    build:
+      context: ..
+      dockerfile: services/ingestion/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://sentinel:sentinel@timescaledb:5432/sentinel_grid
+    command: ["alembic", "-c", "db/alembic.ini", "upgrade", "head"]
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+
   ingestion:
     build:
       context: ..
@@ -39,6 +55,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   api:
     build:
@@ -54,6 +72,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   analytics:
     build:
@@ -67,6 +87,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   frontend:
     build:

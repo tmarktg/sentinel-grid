@@ -1,4 +1,10 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+// VITE_API_BASE_URL overrides this explicitly; otherwise assume the API
+// shares whatever host the page was loaded from (just a different port) --
+// true for local dev (localhost) and for the single-host EC2 deploy alike,
+// so the deployed build doesn't need the instance's address baked in at
+// image-build time.
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || `${window.location.protocol}//${window.location.hostname}:8000`;
 
 async function request(path, options) {
   const resp = await fetch(`${API_BASE_URL}${path}`, options);

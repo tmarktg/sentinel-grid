@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (gitignored) and fill in, or set via
+# TF_VAR_db_password / -var flags instead of committing a tfvars file at all.
+
+aws_region = "us-east-1"
+
+# Required, sensitive -- do not commit a real value.
+# db_password = "change-me"
+
+# Defaults to open (0.0.0.0/0) since this is a public demo dashboard.
+# allowed_http_cidr = "0.0.0.0/0"
