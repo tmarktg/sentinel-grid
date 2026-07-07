@@ -24,7 +24,8 @@ Built solo over 8 weeks / 4 two-week sprints as a portfolio project mapped to a 
 - **TimescaleDB** stores readings as a hypertable for efficient time-range queries and retention management.
 - **Analytics** computes rolling-window statistics (mean/variance/z-score) per sensor, flags threshold/anomaly breaches, and rolls up a fleet-health score. Breaches raise deduplicated alerts.
 - **API** (FastAPI, OpenAPI-documented) exposes fleet state, per-sensor history, and alert status — the only interface the dashboard is allowed to use.
-- **Dashboard** (React) gives operators a fleet grid, per-sensor drill-down charts, and an active-alerts panel.
+- **Dashboard** (React) gives operators a fleet grid (status color + text label, never color alone), per-sensor drill-down history charts, and an active-alerts panel with one-click acknowledge, polling the API every 5s.
+- **Observability**: structured JSON logs (`common/logging.py`) across all three backend services, plus Prometheus-format `/metrics` on ingestion (request outcomes, ingest-lag histogram) and API (request counts by route template).
 
 See [`docs/adr/`](docs/adr/) for the reasoning behind key technical decisions, and [`docs/sprint-goals.md`](docs/sprint-goals.md) for the sprint-by-sprint plan.
 
@@ -44,6 +45,8 @@ db/
   models.py, session.py, cache.py   shared SQLAlchemy models/engine + Redis fleet cache (used by all three services)
   migrations/                        Alembic migrations, incl. the inherited v1 schema + its upgrade path
   legacy/v1_writer.py                 simulates the inherited v1 collector, for brownfield-safety testing
+common/
+  logging.py   shared structured JSON logging, used by all three backend services
 .github/workflows/  CI/CD
 docs/
   adr/              lightweight architecture decision log
@@ -57,11 +60,13 @@ docker compose -f infra/docker-compose.yml up --build
 ```
 
 Brings up TimescaleDB, Redis, the ingestion/API/analytics services, and the frontend dev server locally:
-- API: http://localhost:8000 (health check: `/health`)
-- Ingestion: http://localhost:8001 (health check: `/health`)
-- Frontend: http://localhost:5174
+- API: http://localhost:8000 (health check: `/health`, metrics: `/metrics`)
+- Ingestion: http://localhost:8001 (health check: `/health`, metrics: `/metrics`)
+- Dashboard: http://localhost:5174
 - TimescaleDB: localhost:5432 (user/db `sentinel` / `sentinel_grid`)
 - Redis: localhost:6379
+
+The dashboard's browser-side fetches go directly to the API service (not through the frontend container), so the API allows CORS from the Vite dev server's origin (`CORS_ORIGINS` env var, defaults to `http://localhost:5174,http://localhost:5173`). Override the API base URL the dashboard targets via `frontend/.env` (`VITE_API_BASE_URL`, see `.env.example`).
 
 ### Running migrations
 
@@ -115,4 +120,4 @@ Validation and pure-stats tests run standalone; the integration tests (idempoten
 
 ## Status
 
-Sprint 2 complete (documented `/api/v1` REST API, analytics engine with rolling-window threshold + z-score anomaly detection, deduplicated alerting, fleet-health scoring, CI test gate). Sprint 3 (React dashboard) is next. See [`docs/sprint-goals.md`](docs/sprint-goals.md).
+Sprint 3 complete (React dashboard: fleet grid, per-sensor drill-down charts, active-alerts panel with ack; structured logging + `/metrics` across the backend). Sprint 4 (infra, CI/CD hardening, resilience proof) is next. See [`docs/sprint-goals.md`](docs/sprint-goals.md).

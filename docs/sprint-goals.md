@@ -30,13 +30,14 @@ One page per sprint, written before the sprint starts. Stands in for product-own
 - [x] Refactor: Redis fleet-cache logic (`db/cache.py`) shared between ingestion (writer) and API (reader) instead of duplicated
 - [x] **Demo:** live Swagger UI at `/docs`; simulator-driven baseline + an injected extreme reading produced a deduplicated `threshold` alert (confirmed: stayed at exactly 1 row across multiple analytics cycles despite the ongoing breach), visible via `GET /api/v1/alerts`, correctly reflected in `GET /api/v1/fleet`'s `is_alerting` flag, and acknowledgeable via `PATCH /api/v1/alerts/{id}/ack`
 
-## Sprint 3 (Weeks 5-6) — Dashboard
+## Sprint 3 (Weeks 5-6) — Dashboard (complete)
 **Goal:** operator-usable React dashboard, consuming only the documented API.
-- Fleet grid/map view with current state + health/alert status
-- Per-sensor drill-down history chart (Recharts)
-- Active-alerts panel with ack action
-- Structured logging + basic `/metrics` endpoint
-- **Demo:** live dashboard, inject anomaly via simulator, watch alert appear and get acked in the UI
+- [x] Fleet grid view with current state + health/alert status (status color + text label, never color alone)
+- [x] Per-sensor drill-down history chart (Recharts, single-series blue line, hairline gridlines, tooltip) -- built per the dataviz skill's form/color/mark guidance
+- [x] Active-alerts panel with ack action wired to `PATCH /api/v1/alerts/{id}/ack`
+- [x] Structured JSON logging (`common/logging.py`) across all three backend services + `/metrics` (Prometheus exposition format) on ingestion (request outcomes, ingest-lag histogram) and API (request counts by route template, not raw path, to avoid cardinality blowup)
+- [x] **Demo:** verified with a real headless-Chromium session (not just curl) -- clean-slate stack, simulator baseline traffic, an injected environmental anomaly appeared in the fleet grid (red status + "Alerting" label) and the alerts panel within one analytics cycle, acknowledging it in the UI cleared it immediately, zero browser console errors, dark mode verified
+- Found and fixed during verification: the API needed CORS middleware for the browser (not curl) to reach it cross-origin from the Vite dev server's port -- exactly the kind of bug that only a real browser check catches
 
 ## Sprint 4 (Weeks 7-8) — Infra, CI/CD, hardening, resilience proof
 **Goal:** one-command local spin-up, real cloud deploy, security hygiene, resilience demonstration.

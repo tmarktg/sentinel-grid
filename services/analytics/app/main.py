@@ -12,14 +12,18 @@ import time
 from app.config import INTERVAL_SECONDS
 from app.engine import run_cycle
 
+from common.logging import configure_logging
+
+logger = configure_logging("analytics")
+
 
 def main() -> None:
-    print(f"analytics: starting, interval={INTERVAL_SECONDS}s")
+    logger.info("starting", extra={"fields": {"interval_seconds": INTERVAL_SECONDS}})
     while True:
         try:
             run_cycle()
-        except Exception as exc:
-            print(f"analytics: cycle failed: {exc}")
+        except Exception:
+            logger.exception("cycle failed")
         time.sleep(INTERVAL_SECONDS)
 
 

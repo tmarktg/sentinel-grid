@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, timedelta
 
 from app.config import THRESHOLD_BOUNDS, WINDOW_MINUTES, WINDOW_SIZE, Z_SCORE_THRESHOLD
@@ -6,6 +7,8 @@ from sqlalchemy import text
 
 from db.cache import redis_client
 from db.session import engine as db_engine
+
+logger = logging.getLogger("analytics")
 
 SENSORS_SQL = text("SELECT DISTINCT sensor_id FROM readings WHERE reading_time > :since")
 
@@ -124,10 +127,22 @@ def run_cycle() -> None:
             if result["is_alerting"]:
                 alerting_count += 1
             for alert_type in result["new_alerts"]:
-                print(f"analytics: new {alert_type} alert for {sensor_id}")
+                logger.info(
+                    "alert raised",
+                    extra={"fields": {"sensor_id": sensor_id, "alert_type": alert_type}},
+                )
 
     total = len(sensor_ids)
     healthy = total - alerting_count
     health_score = (healthy / total * 100) if total else 100.0
     redis_client.set("fleet:health", health_score)
-    print(f"analytics: {total} sensors, {alerting_count} alerting, health={health_score:.1f}%")
+    logger.info(
+        "cycle complete",
+        extra={
+            "fields": {
+                "sensors_evaluated": total,
+                "sensors_alerting": alerting_count,
+                "health_score": health_score,
+            }
+        },
+    )

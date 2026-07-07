@@ -6,6 +6,7 @@ COPY services/analytics/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY db ./db
+COPY common ./common
 COPY services/analytics/app ./app
 
 ENV PYTHONUNBUFFERED=1

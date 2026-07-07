@@ -1,15 +1,48 @@
+import os
 from datetime import UTC, datetime, timedelta
 
+from app.metrics import API_REQUESTS
+from app.metrics import render as render_metrics
 from app.schemas import AlertOut, FleetOut, ReadingOut, SensorSummary
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
+from common.logging import configure_logging
 from db.cache import get_fleet_health, list_latest
 from db.session import SessionLocal
+
+logger = configure_logging("api")
 
 app = FastAPI(title="Sentinel-Grid API", version="1.0.0")
 
 API_PREFIX = "/api/v1"
+
+# The dashboard's browser-side fetches come from the Vite dev server's own
+# origin (a different port than this API), so the browser enforces CORS --
+# curl/server-to-server calls are unaffected and never hit this.
+CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "http://localhost:5174,http://localhost:5173").split(
+    ","
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_methods=["GET", "PATCH"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def track_requests(request: Request, call_next):
+    response = await call_next(request)
+    route = request.scope.get("route")
+    path_template = route.path if route else request.url.path
+    API_REQUESTS.labels(
+        method=request.method, path=path_template, status=response.status_code
+    ).inc()
+    return response
+
 
 HISTORY_SQL = text(
     """
@@ -54,6 +87,12 @@ def _alert_from_row(row) -> AlertOut:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/metrics")
+def metrics() -> Response:
+    body, content_type = render_metrics()
+    return Response(body, media_type=content_type)
 
 
 @app.get(f"{API_PREFIX}/fleet", response_model=FleetOut)
@@ -126,4 +165,5 @@ def ack_alert(alert_id: int) -> AlertOut:
     if row is None:
         raise HTTPException(status_code=404, detail="alert not found")
 
+    logger.info("alert acknowledged", extra={"fields": {"alert_id": alert_id, "sensor_id": row[1]}})
     return _alert_from_row(row)
