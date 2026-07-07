@@ -8,6 +8,12 @@ resource "aws_ecr_repository" "service" {
   name                 = "${var.project}/${each.value}"
   image_tag_mutability = "MUTABLE"
 
+  # Lets `terraform destroy` remove a repo that still has images pushed to
+  # it (the default otherwise refuses to delete a non-empty repository).
+  # Fine for this project: images are rebuilt from source on every deploy,
+  # never the only copy of anything.
+  force_delete = true
+
   image_scanning_configuration {
     scan_on_push = true
   }

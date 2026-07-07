@@ -8,7 +8,7 @@ Built solo over 8 weeks / 4 two-week sprints as a portfolio project mapped to a 
 
 ![Sentinel-Grid dashboard, live on AWS: fleet grid with an active RF threshold alert, alerts panel, and a per-sensor drill-down chart](docs/images/live-demo.png)
 
-*Live on AWS (EC2 + Docker Compose, see Deployment below) -- fleet grid, an active alert raised by the analytics engine on an injected RF anomaly, and a per-sensor history chart, all served from the real deployed stack.*
+*Screenshot from a real AWS deployment (EC2 + Docker Compose, see Deployment below) -- fleet grid, an active alert raised by the analytics engine on an injected RF anomaly, and a per-sensor history chart. The deployment has since been torn down (`terraform destroy`) to avoid ongoing cost; `terraform apply` reproduces it on demand.*
 
 ## Architecture
 
@@ -137,9 +137,10 @@ Outputs include the dashboard/API URLs, the EC2 instance ID (for `aws ssm start-
 
 CI/CD (`.github/workflows/ci.yml`) on merge to `main`: lint → test → Trivy dependency scan (required check) → build & push all 4 images to ECR → deploy via SSM Run Command. Authenticates to AWS via GitHub's OIDC federation (short-lived, repo-scoped tokens) rather than long-lived access keys.
 
-**Live**: [http://52.6.253.105](http://52.6.253.105) (dashboard), API at `:8000`, ingestion at `:8001`. `terraform apply` has been run against the real target AWS account -- 23 resources, matching ADR 0006 exactly (see the screenshot above). Two things worth recording since they only surface once you actually deploy, not from reading the code:
+**Verified live** against the real target AWS account -- 23 resources, matching ADR 0006 exactly, then torn down with `terraform destroy` (also 23 resources, clean) to avoid ongoing cost once the screenshot above was captured. `terraform apply` reproduces the same deployment on demand. A few things only surfaced once this was actually deployed, not from reading the code -- each is now fixed in the IaC itself:
 - Images must be built `--platform linux/amd64` explicitly -- built natively on an Apple Silicon dev machine, they're arm64 by default and fail to pull on the instance with a cryptic "no matching manifest" error.
 - `user_data` only executes on an instance's *original* first boot -- changing it and letting Terraform stop/modify/start the same instance (its normal in-place update path) does **not** re-run it, because cloud-init tracks "already provisioned" per instance-id across the stop/start, not per user_data content. Fixing a user_data bug requires `terraform apply -replace=aws_instance.app` (a real destroy+recreate, new instance-id) -- caught here when `CORS_ORIGINS` came out empty on first boot (the Elastic IP attaches *after* the instance already booted, so its own metadata query for "my public IP" raced and lost). Fixed by not depending on that ordering at all: this single-host demo API has no cookie/session auth, so `CORS_ORIGINS=*` in `templates/user_data.sh.tpl` sidesteps the chicken-and-egg entirely rather than fighting it.
+- ECR repositories refuse to be deleted while they still contain images -- `aws_ecr_repository.service` sets `force_delete = true` so `terraform destroy` can actually tear everything down in one pass instead of requiring images to be manually purged first.
 
 ## Resilience
 
@@ -147,7 +148,7 @@ Verified by killing the ingestion container mid-simulator-run and restarting it 
 
 ## Status
 
-All 4 sprints complete: brownfield ingestion, documented API + analytics/alerting engine, React dashboard, and infra/CI/CD hardening with a verified resilience proof. Local stack is a genuine one-command spin-up; the AWS deployment is live (see Deployment above). See [`docs/sprint-goals.md`](docs/sprint-goals.md) for the sprint-by-sprint detail and [`docs/retro.md`](docs/retro.md) for an honest retro on what went well and what's left.
+All 4 sprints complete: brownfield ingestion, documented API + analytics/alerting engine, React dashboard, and infra/CI/CD hardening with a verified resilience proof. Local stack is a genuine one-command spin-up; the AWS deployment was verified live end-to-end and then torn down to avoid ongoing cost (see Deployment above) -- `terraform apply` reproduces it on demand. See [`docs/sprint-goals.md`](docs/sprint-goals.md) for the sprint-by-sprint detail and [`docs/retro.md`](docs/retro.md) for an honest retro on what went well and what's left.
 
 ## Why this maps to the role
 
